@@ -1,0 +1,158 @@
+wingo-ai/
+from flask import Flask, render_template, request, jsonify
+import pandas as pd
+from model import HybridModel
+
+app = Flask(__name__)
+ai_model = HybridModel()
+
+@app.route('/')
+def index():
+    return render_template('index.html')
+
+@app.route('/train', methods=['POST'])
+def train_model():
+    file = request.files['file']
+    df = pd.read_csv(file)
+    ai_model.train(df)
+    return jsonify({'message': 'Model trained successfully!'})
+
+@app.route('/predict', methods=['POST'])
+def predict():
+    file = request.files['file']
+    df = pd.read_csv(file)
+    size, color = ai_model.predict_next(df)
+    return jsonify({'prediction': {'Size': size, 'Color': color}})
+
+if __name__ == '__main__':
+    app.run(host='0.0.0.0', port=8080)
+import numpy as np
+import pandas as pd
+from sklearn.preprocessing import LabelEncoder, MinMaxScaler
+from tensorflow.keras.models import Sequential
+from tensorflow.keras.layers import LSTM, Dense, Dropout
+
+class HybridModel:
+    def __init__(self):
+        self.model = None
+        self.encoder_color = LabelEncoder()
+        self.encoder_size = LabelEncoder()
+        self.scaler = MinMaxScaler()
+
+    def prepare_data(self, df):
+        df = df.dropna()
+        df["Size"] = df["Size"].astype(str)
+        df["Color"] = df["Color"].astype(str)
+        df["size"] = self.encoder_size.fit_transform(df["Size"])
+        df["color"] = self.encoder_color.fit_transform(df["Color"])
+        X = df[["size", "color"]].values
+        y = df[["size", "color"]].shift(-1).dropna().values
+        X = X[:-1]
+        X_scaled = self.scaler.fit_transform(X)
+        X_seq = np.array([X_scaled[i-3:i] for i in range(3, len(X_scaled))])
+        y_seq = y[2:]
+        return X_seq, y_seq
+
+    def train(self, df):
+        X, y = self.prepare_data(df)
+        self.model = Sequential([
+            LSTM(64, input_shape=(X.shape[1], X.shape[2]), return_sequences=False),
+            Dropout(0.2),
+            Dense(32, activation='relu'),
+            Dense(y.shape[1], activation='linear')
+        ])
+        self.model.compile(optimizer='adam', loss='mse')
+        self.model.fit(X, y, epochs=50, batch_size=8, verbose=0)
+
+    def predict_next(self, df):
+        X, _ = self.prepare_data(df)
+        pred = self.model.predict(X[-1].reshape(1, X.shape[1], X.shape[2]), verbose=0)
+        size_pred = int(round(pred[0][0]))
+        color_pred = int(round(pred[0][1]))
+        size_label = self.encoder_size.inverse_transform([size_pred])[0]
+        color_label = self.encoder_color.inverse_transform([color_pred])[0]
+        return size_label, color_label
+flask
+tensorflow
+pandas
+scikit-learn
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Wingo AI Hybrid Predictor</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="container">
+    <h1>🎯 Wingo AI Hybrid Predictor</h1>
+
+    <form id="trainForm">
+      <label>Upload CSV (columns: Size, Color)</label><br>
+      <input type="file" name="file" id="trainFile" required>
+      <button type="submit">Train AI Model</button>
+    </form>
+
+    <form id="predictForm" style="margin-top:20px;">
+      <label>Upload Latest CSV (for prediction)</label><br>
+      <input type="file" name="file" id="predictFile" required>
+      <button type="submit">Predict Next Period</button>
+    </form>
+
+    <div id="output"></div>
+  </div>
+
+  <script>
+    async function postData(url, formData) {
+      const res = await fetch(url, { method: 'POST', body: formData });
+      return res.json();
+    }
+
+    document.getElementById('trainForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const formData = new FormData();
+      formData.append('file', document.getElementById('trainFile').files[0]);
+      const res = await postData('/train', formData);
+      document.getElementById('output').innerText = res.message;
+    };
+
+    document.getElementById('predictForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const formData = new FormData();
+      formData.append('file', document.getElementById('predictFile').files[0]);
+      const res = await postData('/predict', formData);
+      document.getElementById('output').innerText =
+        `Prediction: ${res.prediction.Size} + ${res.prediction.Color}`;
+    };
+  </script>
+</body>
+</html>
+
+body {
+  background: #f8fafc;
+  font-family: Arial, sans-serif;
+}
+.container {
+  max-width: 500px;
+  margin: 50px auto;
+  padding: 20px;
+  background: white;
+  border-radius: 12px;
+  box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+}
+button {
+  background: #2563eb;
+  color: white;
+  border: none;
+  padding: 10px 20px;
+  margin-top: 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+button:hover {
+  background: #1d4ed8;
+}
+#output {
+  margin-top: 20px;
+  font-weight: bold;
+}
